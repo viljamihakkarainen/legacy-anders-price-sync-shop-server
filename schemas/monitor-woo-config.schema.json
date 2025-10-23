@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/schemas/monitor-woo-config.json",
+  "title": "WooCommerce → Monitor ERP Integration Configuration",
+  "type": "object",
+  "required": ["version", "customers", "shippingWarehouseMap", "paymentOrderTypeMap", "fallbackDefaults"],
+  "additionalProperties": false,
+  "properties": {
+  "$schema": {"type": "string", "description": "(Optional) JSON Schema reference hint for editors; ignored by loader."},
+    "version": {"type": "string", "pattern": "^v\\d+\\.\\d+\\.\\d+$"},
+    "customers": {"type": "object", "patternProperties": {"^.+$": {"$ref": "#/$defs/id64"}}, "additionalProperties": false},
+    "skuPartMap": {"type": "object", "patternProperties": {"^.+$": {"$ref": "#/$defs/id64"}}, "additionalProperties": false},
+    "shippingWarehouseMap": {"type": "array", "items": {"$ref": "#/$defs/shippingWarehouseRule"}},
+    "paymentOrderTypeMap": {"type": "object", "patternProperties": {"^[a-z0-9_\\-]+$": {"$ref": "#/$defs/id64"}}, "additionalProperties": false},
+    "freightAndFeeArticles": {"type": "object", "additionalProperties": false, "properties": {"freight": {"$ref": "#/$defs/id64"}, "handling": {"$ref": "#/$defs/id64"}, "discount": {"$ref": "#/$defs/id64"}, "rounding": {"$ref": "#/$defs/id64"}}},
+    "fallbackDefaults": {"type": "object", "required": ["desiredDeliveryDateRule"], "additionalProperties": false, "properties": {"warehouseId": {"$ref": "#/$defs/id64"}, "orderTypeId": {"$ref": "#/$defs/id64"}, "projectId": {"$ref": "#/$defs/id64OrNull"}, "isStockOrder": {"type": "boolean", "default": false}, "desiredDeliveryDateRule": {"$ref": "#/$defs/deliveryDateRule"}, "lockRowPrices": {"type": "boolean", "default": true}, "paymentTermId": {"$ref": "#/$defs/id64OrNull"}, "accountGroupId": {"$ref": "#/$defs/id64OrNull"}}},
+    "priceStrategy": {"type": "string", "enum": ["useWooNet", "letMonitorCalculate", "useWooGrossMinusTax"], "default": "useWooNet"},
+    "taxHandling": {"type": "string", "enum": ["monitorAuto", "forceVatRateId", "explicitZero"], "default": "monitorAuto"},
+    "forcedVatRateId": {"$ref": "#/$defs/id64"},
+    "rowNotes": {"type": "object", "additionalProperties": false, "properties": {"includeProductName": {"type": "boolean", "default": true}, "includeSku": {"type": "boolean", "default": false}, "includeWooLineId": {"type": "boolean", "default": false}}},
+    "orderNumberStrategy": {"type": "string", "enum": ["useWooOrderKey", "useWooNumber", "auto", "prefixWoo", "suffixWoo"], "default": "useWooOrderKey"},
+    "orderNumberPrefix": {"type": "string", "default": ""},
+    "orderNumberSuffix": {"type": "string", "default": ""},
+    "errorHandling": {"type": "object", "additionalProperties": false, "properties": {"onMissingCustomer": {"$ref": "#/$defs/missingPolicy"}, "onMissingPart": {"$ref": "#/$defs/missingPolicy"}, "onMissingWarehouse": {"$ref": "#/$defs/missingPolicy"}}},
+    "businessRules": {"type": "object", "additionalProperties": false, "properties": {"customerGroupMapping": {"type": "object", "patternProperties": {"^.+$": {"$ref": "#/$defs/id64"}}, "additionalProperties": false}, "discountRules": {"type": "array", "items": {"$ref": "#/$defs/discountRule"}}, "paymentTermMapping": {"type": "object", "patternProperties": {"^.+$": {"type": "object", "properties": {"paymentTermId": {"$ref": "#/$defs/id64"}}, "required": ["paymentTermId"], "additionalProperties": false}}, "additionalProperties": false}}},
+    "logging": {"type": "object", "additionalProperties": false, "properties": {"level": {"type": "string", "enum": ["debug", "info", "warn", "error"], "default": "info"}, "maskFields": {"type": "array", "items": {"type": "string"}}}},
+    "extensions": {"type": "object", "additionalProperties": true, "properties": {"monitorClient": {"$ref": "#/$defs/monitorClientConfig"}}}
+  },
+  "allOf": [
+    {"if": {"properties": {"taxHandling": {"const": "forceVatRateId"}}}, "then": {"required": ["forcedVatRateId"]}}
+  ],
+  "$defs": {
+    "id64": {"type": "integer", "minimum": 1},
+    "id64OrNull": {"anyOf": [{"$ref": "#/$defs/id64"}, {"type": "null"}]},
+    "missingPolicy": {"type": "string", "enum": ["error", "skip", "useDefault"]},
+    "deliveryDateRule": {"type": "object", "required": ["mode"], "additionalProperties": false, "properties": {"mode": {"type": "string", "enum": ["sameAsOrderDate", "orderDatePlusDays", "orderDatePlusBusinessDays", "none"]}, "days": {"type": "integer", "minimum": 0}, "calendar": {"type": "string"}}, "allOf": [{"if": {"properties": {"mode": {"enum": ["orderDatePlusDays", "orderDatePlusBusinessDays"]}}}, "then": {"required": ["days"]}}]},
+    "shippingWarehouseRule": {"type": "object", "required": ["match", "warehouseId"], "additionalProperties": false, "properties": {"warehouseId": {"$ref": "#/$defs/id64"}, "priority": {"type": "integer", "minimum": 0, "default": 0}, "match": {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"methodId": {"type": "string"}, "methodTitleContains": {"type": "string"}, "methodTitleRegex": {"type": "string"}, "country": {"type": "string", "minLength": 2, "maxLength": 2}, "postcodePrefix": {"type": "string"}}}}},
+    "discountRule": {"type": "object", "required": ["match", "discountPercent"], "additionalProperties": false, "properties": {"discountPercent": {"type": "number", "minimum": 0, "maximum": 100}, "priority": {"type": "integer", "minimum": 0, "default": 0}, "match": {"type": "object", "minProperties": 1, "additionalProperties": false, "properties": {"customerCompany": {"type": "string"}, "customerEmail": {"type": "string"}, "orderTotalMin": {"type": "number", "minimum": 0}, "orderTotalMax": {"type": "number", "minimum": 0}, "paymentMethod": {"type": "string"}}}}},
+    "monitorClientConfig": {"type": "object", "required": ["baseUrl", "companyNumber"], "additionalProperties": false, "properties": {"baseUrl": {"type": "string", "format": "uri"}, "languageCode": {"type": "string", "default": "fi"}, "companyNumber": {"type": "string"}, "autoPost": {"type": "boolean", "default": false}, "forceRelogin": {"type": "boolean", "default": false}, "dynamicSkuLookup": {"type": "boolean", "default": false}, "dynamicCustomerLookup": {"type": "boolean", "default": false}}}
+  }
+}

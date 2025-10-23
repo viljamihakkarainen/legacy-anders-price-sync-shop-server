@@ -1,0 +1,38 @@
+{
+  "$schema": "../schemas/monitor-woo-config.schema.json",
+  "version": "v1.0.0",
+  "customers": {},
+  "skuPartMap": {},
+  "shippingWarehouseMap": [],
+  "paymentOrderTypeMap": {},
+  "fallbackDefaults": {
+    "warehouseId": 1,
+    "orderTypeId": 10,
+    "projectId": null,
+    "isStockOrder": false,
+    "desiredDeliveryDateRule": { "mode": "none" },
+    "lockRowPrices": false
+  },
+  "priceStrategy": "useWooNet",
+  "taxHandling": "monitorAuto",
+  "orderNumberStrategy": "useWooOrderKey",
+  "errorHandling": {
+    "onMissingCustomer": "error",
+    "onMissingPart": "error",
+    "onMissingWarehouse": "useDefault"
+  },
+  "logging": {
+    "level": "info",
+    "maskFields": ["billing.email", "billing.phone"]
+  },
+  "extensions": {
+    "monitorClient": {
+      "baseUrl": "https://monitor.example",
+      "languageCode": "fi",
+      "companyNumber": "42",
+
+      "autoPost": true,
+      "forceRelogin": false
+    }
+  }
+}
