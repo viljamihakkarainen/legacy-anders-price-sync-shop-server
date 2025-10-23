@@ -1,0 +1,96 @@
+# ---- Python artifacts ----
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+dist/
+wheelhouse/
+*.egg-info/
+*.egg
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+nosetests.xml
+junit.xml
+test-results/
+
+# Ruff / lint caches
+.ruff_cache/
+
+# Type checker
+.mypy_cache/
+.pyre/
+.pytype/
+
+# Virtual environments
+venv/
+env/
+.venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE / Editor
+.idea/
+.vscode/
+*.code-workspace
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs & debug
+*.log
+logs/
+
+# Local config overrides (create if needed, not committed)
+config/local*.json
+
+# Generated schema cache (if any future tooling)
+schemas/.cache/
+
+# FastAPI / Uvicorn reload artifacts
+reload.lock
+
+# Temporary files
+*.tmp
+*.swp
+*.swo
+*~
+
+# Python profiling
+prof/*.prof
+
+# Bitbucket / CI artifacts
+artifacts/
+
+# Coverage reports alt
+lcov.info
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Jupyter (not used now, precaution)
+*.ipynb_checkpoints
+
+# Cache for build backends
+.cache/
+
+# Local scripts / secrets (pattern)
+scripts/local_*.sh
+secrets.*

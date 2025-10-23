@@ -1,0 +1,78 @@
+image: python:3.12
+
+options:
+  max-time: 15
+  size: 2x # give a bit more memory for installs/tests
+
+pipelines:
+  branches:
+    main:
+      - step:
+          name: Build and push development image
+          size: 2x
+          services:
+            - docker
+          caches:
+            - docker-daemon
+          script:
+            - export DEPLOYMENT_ENVIRONMENT=development
+            - export IMAGE_FULL_NAME=${ARTIFACT_REPOSITORY_URL}/${BITBUCKET_REPO_FULL_NAME}-${DEPLOYMENT_ENVIRONMENT}:${DEPLOYMENT_ENVIRONMENT}-${BITBUCKET_COMMIT}
+            - echo "$AUTH_FILE" > /tmp/auth.json
+            - cat /tmp/auth.json | docker login -u _json_key --password-stdin ${ARTIFACT_REPOSITORY_BASEDOMAIN}
+            - docker build -t $IMAGE_FULL_NAME .
+            - docker push --all-tags ${ARTIFACT_REPOSITORY_URL}/${BITBUCKET_REPO_FULL_NAME}-${DEPLOYMENT_ENVIRONMENT}
+  tags:
+    "r-*":
+      - step:
+          name: Build and push production image
+          size: 2x
+          services:
+            - docker
+          caches:
+            - docker-daemon
+          script:
+            - export DEPLOYMENT_ENVIRONMENT=production
+            - export IMAGE_FULL_NAME=${ARTIFACT_REPOSITORY_URL}/${BITBUCKET_REPO_FULL_NAME}-${DEPLOYMENT_ENVIRONMENT}:${DEPLOYMENT_ENVIRONMENT}-${BITBUCKET_COMMIT}
+            - echo "$AUTH_FILE" > /tmp/auth.json
+            - cat /tmp/auth.json | docker login -u _json_key --password-stdin ${ARTIFACT_REPOSITORY_BASEDOMAIN}
+            - docker build -t $IMAGE_FULL_NAME .
+            - |
+              if [[ ! -z ${BITBUCKET_TAG} ]]; then
+                echo "BITBUCKET_TAG is set to '${BITBUCKET_TAG}'. Tagging as a production image";
+                docker image tag ${IMAGE_FULL_NAME} ${ARTIFACT_REPOSITORY_URL}/${BITBUCKET_REPO_FULL_NAME}-${DEPLOYMENT_ENVIRONMENT}:${BITBUCKET_TAG}
+              fi
+            - docker push --all-tags ${ARTIFACT_REPOSITORY_URL}/${BITBUCKET_REPO_FULL_NAME}-${DEPLOYMENT_ENVIRONMENT}
+  pull-requests:
+    "**":
+      - step:
+          name: Lint & Test (Python 3.12)
+          image: python:3.12
+          caches:
+            - pip
+          script:
+            - python -m pip install --upgrade pip
+            - pip install -e .[dev]
+            - ruff check .
+            - pytest --maxfail=1 --disable-warnings
+            - echo "Generated coverage.xml:" && ls -l coverage.xml || true
+          artifacts:
+            - .pytest_cache/**
+            - coverage.xml
+      - step:
+          name: Build Package
+          image: python:3.12
+          caches:
+            - pip
+          script:
+            - python -m pip install --upgrade pip build
+            - python -m build .
+          artifacts:
+            - dist/**
+
+definitions:
+  caches:
+    pip: ~/.cache/pip
+    docker-daemon: /var/lib/docker
+  services:
+    docker:
+      memory: 4096

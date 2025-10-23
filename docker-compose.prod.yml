@@ -1,0 +1,38 @@
+version: '3.9'
+services:
+  monitor-woo-api:
+    # In real production prefer referencing a registry image you built & pushed,
+    # e.g. your-registry.example.com/monitor-woo-api:1.0.0
+    build: .  # Remove this line in CI/CD deployment that pulls a tagged image
+    image: monitor-woo-api:prod
+    container_name: monitor-woo-api
+    environment:
+      APP_ENV: prod
+      # Absolute path inside container to config file (mounted below)
+      MONITOR_WOO_CONFIG: /app/config/prod.json
+      # Secrets supplied at runtime (do NOT hardcode):
+      MONITOR_USER: ${MONITOR_USER}
+      MONITOR_PASS: ${MONITOR_PASS}
+      MONITOR_WOO_ADMIN_TOKEN: ${MONITOR_WOO_ADMIN_TOKEN}
+      HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount your production config read‑only
+      - ./config/prod.json:/app/config/prod.json:ro
+      # If you rotate multiple configs, mount the whole directory instead:
+      # - ./config/:/app/config:ro
+    restart: unless-stopped
+    # Healthcheck also exists in Dockerfile; uncomment to override or adjust intervals
+    # healthcheck:
+    #   test: ["CMD", "python", "-c", "import json,urllib.request,sys;\ntry:\n r=urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3); data=json.loads(r.read().decode()); sys.exit(0 if data.get('status')=='ok' else 1)\nexcept Exception: sys.exit(1)"]
+    #   interval: 30s
+    #   timeout: 5s
+    #   retries: 3
+    #   start_period: 15s
+
+# Usage:
+#   export MONITOR_USER=... MONITOR_PASS=... MONITOR_WOO_ADMIN_TOKEN=... \
+#     && docker compose -f docker-compose.prod.yml up -d --build
+#   (Omit --build when pulling a pre-built image.)

@@ -1,0 +1,17 @@
+services:
+  monitor-woo-api:
+    build: .
+    image: monitor-woo-api:latest
+    ports:
+      - "8000:8000"
+    environment:
+      MONITOR_USER: example
+      MONITOR_PASS: example
+      # Point runtime to mounted config file for instant edits (dev only)
+      MONITOR_WOO_CONFIG: /app/config/example.json
+    volumes:
+      # Live-mount config so edits apply after /admin/reload-config (no rebuild)
+      - ./config/example.json:/app/config/example.json:ro
+    # If you want live reload for local dev, override command:
+    # command: ["uvicorn", "monitor_woo.api:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    restart: unless-stopped

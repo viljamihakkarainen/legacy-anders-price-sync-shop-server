@@ -1,0 +1,23 @@
+# Exclude VCS and local dev artifacts
+.git
+.gitignore
+.vscode
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+*.pytest_cache
+.coverage*
+coverage.xml
+htmlcov/
+.build/
+.dist/
+.eggs/
+*.egg-info
+.env
+.venv
+
+# IDE
+*.swp
+*.swo
+*.DS_Store
