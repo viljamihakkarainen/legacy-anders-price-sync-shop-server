@@ -543,8 +543,8 @@ def show_config():  # type: ignore
 
 def main():  # pragma: no cover
     import uvicorn
-    host = os.getenv("HOST", "0.0.0.0")
-    port = int(os.getenv("PORT", "8000"))
+    host = os.getenv("WOOC_MONITOR_HOST", "0.0.0.0")
+    port = int(os.getenv("WOOC_MONITOR_PORT", "8000"))
     uvicorn.run("monitor_woo.api:app", host=host, port=port, reload=False)
 
 
