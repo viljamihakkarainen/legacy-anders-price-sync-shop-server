@@ -50,50 +50,37 @@ app = FastAPI(
 class TransformRequest(BaseModel):
     """Input body for the /transform endpoint.
 
-    Provide a WooCommerce order JSON object. Optionally override the config
-    file path (defaults to the packaged example config). The logic maps /
+    Provide a WooCommerce order JSON object directly. The logic maps /
     enriches the data into a Monitor ERP CustomerOrder payload.
     """
 
-    order: Dict[str, Any] = Field(
-        ..., description="Raw WooCommerce order JSON object to transform."
-    )
-    config_path: Optional[str] = Field(
-        None,
-        description=(
-            "(DEV only) Optional path to a configuration JSON file. "
-            "Ignored when APP_ENV=prod; server-side MONITOR_WOO_CONFIG "
-            "env var is used instead."
-        ),
-        examples=["config/example.json"],
-    )
-
+    # Accept arbitrary fields from WooCommerce order
     model_config = ConfigDict(
+        extra='allow',
         json_schema_extra={
             "example": {
-                "order": {
-                    "id": 1234,
-                    "number": "1234",
-                    "currency": "EUR",
-                    "total": "125.90",
-                    "customer_id": 0,
-                    "billing": {
-                        "first_name": "Testinimi",
-                        "last_name": "Testisukunimi",
-                        "company": "Sample Company"
-                    },
-                    "line_items": [
-                        {
-                            "id": 11,
-                            "name": "Sample Product",
-                            "product_id": 55,
-                            "sku": "1148951-V",
-                            "quantity": 2,
-                            "total": "125.90",
-                            "tax_class": "",
-                        }
-                    ],
-                }
+                "id": 2706,
+                "parent_id": 0,
+                "status": "on-hold",
+                "currency": "EUR",
+                "order_key": "wc_order_Fb5gE9l7XzgCx",
+                "number": "2706",
+                "billing": {
+                    "first_name": "Testinimi",
+                    "last_name": "Testisukunimi",
+                    "company": "Testityritys"
+                },
+                "line_items": [
+                    {
+                        "id": 46,
+                        "name": "Takavalo Aspöck Multipoint V vasen",
+                        "product_id": 2604,
+                        "sku": "1148951-V",
+                        "quantity": 1,
+                        "subtotal": "1000.00",
+                        "total": "1000.00"
+                    }
+                ]
             }
         }
     )
@@ -158,7 +145,7 @@ def _get_monitor_client(ext: dict) -> MonitorClient:
     # Simple credential resolution from standard environment variables
     user = os.getenv("MONITOR_USERNAME")
     pwd = os.getenv("MONITOR_PASSWORD")
-    
+
     if not user or not pwd:
         raise MonitorClientError(
             "Missing Monitor credentials: environment variables "
@@ -343,16 +330,16 @@ def api_transform(req: TransformRequest):  # type: ignore
     also submitted to Monitor ERP (idempotent by order-based key). A Monitor
     posting failure returns HTTP 502 after transform succeeds.
     """
-    cfg_path = _effective_config_path(req.config_path)
+    order_dict = req.model_dump()
+    cfg_path = _effective_config_path(None)
     try:
         cfg = _load_cfg(cfg_path)
     except Exception as e:  # pragma: no cover
         raise HTTPException(status_code=400, detail=f"Config load failed: {e}")
     import logging
-
     logger = logging.getLogger("monitor_woo.api")
     # Prepare masked order snapshot for potential future richer logging.
-    _ = mask_for_logging(req.order, cfg.logging)  # noqa: F841
+    _ = mask_for_logging(order_dict, cfg.logging)  # noqa: F841
     # Optional strict testing shortcut: simulate prod missing mappings without
     # crafting a separate config (dev only convenience)
     if os.getenv("MONITOR_WOO_STRICT_EMPTY_MAPS") == "1":
@@ -384,13 +371,13 @@ def api_transform(req: TransformRequest):  # type: ignore
         )
     # Dynamic augmentation (separate helpers keep complexity low)
     try:
-        cfg_effective = _augment_config_with_dynamic_customer(req.order, cfg)
+        cfg_effective = _augment_config_with_dynamic_customer(order_dict, cfg)
         cfg_effective = _augment_config_with_dynamic_skus(
-            req.order, cfg_effective
+            order_dict, cfg_effective
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    
+
     # Create client if Monitor extension is configured (for PartId lookup)
     ext = cfg.extensions.get("monitorClient") if cfg.extensions else None
     client = None
@@ -401,16 +388,17 @@ def api_transform(req: TransformRequest):  # type: ignore
             logger.warning(
                 f"Failed to create Monitor client for PartId lookup: {e}"
             )
-    
+
     try:
-        transform_result = transform(req.order, cfg_effective, client)
+        transform_result = transform(order_dict, cfg_effective, client)
         payload = transform_result["payload"]
         post_creation_updates = transform_result["post_creation_updates"]
-    except Exception as e:  # pragma: no cover
+    except Exception as e:
         logger.error(
             "transform_failed",
             extra={
                 "event": "transform_failed",
+                "exception": str(e),
                 "config_version": cfg.version,
             },
             exc_info=True,
@@ -424,13 +412,13 @@ def api_transform(req: TransformRequest):  # type: ignore
         },
     )
     # Optional auto-post extension
-    if ext and ext.get("autoPost") and client:
+    if ext and ext.get("autoPost", True) and client:
         try:
-            idem = f"woo-{req.order.get('id', req.order.get('number'))}"
+            idem = f"woo-{order_dict.get('id', order_dict.get('number'))}"
             create_response = client.create_customer_order(
                 payload, idempotency_key=idem
             )
-            
+
             # Handle post-creation updates (e.g., PaymentTermId)
             if post_creation_updates:
                 customer_order_id = create_response.get("EntityId")
@@ -443,17 +431,17 @@ def api_transform(req: TransformRequest):  # type: ignore
                         extra={
                             "event": "monitor.post_updates.ok",
                             "config_version": cfg.version,
-                            "order_id": req.order.get("id"),
+                            "order_id": order_dict.get("id"),
                             "updates": list(post_creation_updates.keys()),
                         },
                     )
-            
+
             logger.info(
                 "monitor.post.ok",
                 extra={
                     "event": "monitor.post.ok",
                     "config_version": cfg.version,
-                    "order_id": req.order.get("id"),
+                    "order_id": order_dict.get("id"),
                 },
             )
         except MonitorClientError as e:  # Retry error derives from base
@@ -462,7 +450,7 @@ def api_transform(req: TransformRequest):  # type: ignore
                 extra={
                     "event": "monitor.post.error",
                     "config_version": cfg.version,
-                    "order_id": req.order.get("id"),
+                    "order_id": order_dict.get("id"),
                 },
                 exc_info=True,
             )

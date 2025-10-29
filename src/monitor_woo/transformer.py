@@ -74,19 +74,19 @@ def map_warehouse(order: Dict[str, Any], cfg: RuntimeConfig) -> int | None:
 
 def _truncate_order_number(order_num: str) -> str:
     """Truncate order number to fit Monitor ERP 15-character limit.
-    
+
     Strips '_order_' from the middle and caps length to 15 characters.
     """
     if not order_num:
         return order_num
-    
+
     # Strip '_order_' from the middle to save space
     cleaned = order_num.replace("_order_", "_")
-    
+
     # Cap at 15 characters for Monitor ERP
     if len(cleaned) > 15:
         cleaned = cleaned[:15]
-    
+
     return cleaned
 
 
@@ -95,7 +95,7 @@ def derive_order_number(order: Dict[str, Any], cfg: RuntimeConfig) -> Any:
     # Prefer Woo order_key as it is globally unique; id/number may conflict.
     order_key = order.get("order_key")
     woo_number = order.get("number")
-    
+
     if strategy == "useWooNumber":  # legacy option
         return _truncate_order_number(str(woo_number)) if woo_number else None
     if strategy == "useWooOrderKey":  # new explicit strategy
@@ -161,7 +161,7 @@ def _build_row(item, discount_percent=None, client=None, cfg=None):
         "PartDescription": item.get("name", ""),
         "OrderedQuantity": item.get("quantity", 0),
     }
-    
+
     # Calculate price based on strategy
     if cfg:
         unit_price = _unit_net(item, cfg)
@@ -175,7 +175,7 @@ def _build_row(item, discount_percent=None, client=None, cfg=None):
     else:
         # Fallback for tests without config
         row["Price"] = float(item.get("price", 0))
-    
+
     # Handle PartId lookup from SKU
     sku = item.get("sku")
     if sku:
@@ -183,11 +183,11 @@ def _build_row(item, discount_percent=None, client=None, cfg=None):
         # Try dynamic lookup first
         if client and hasattr(client, 'get_part_id_by_sku'):
             part_id = client.get_part_id_by_sku(sku)
-        
+
         # Fall back to static mapping if dynamic lookup failed or no client
         if part_id is None and cfg and sku in cfg.sku_part_map:
             part_id = cfg.sku_part_map[sku]
-        
+
         # Handle missing part based on config
         if part_id is None and cfg:
             error_handling = cfg.error_handling.get("onMissingPart", "error")
@@ -195,13 +195,13 @@ def _build_row(item, discount_percent=None, client=None, cfg=None):
                 raise ValueError(f"Part not found for SKU: {sku}")
             elif error_handling == "skip":
                 return None  # Skip this row entirely
-        
+
         row["PartId"] = part_id
-    
+
     # Apply row-level discount if provided
     if discount_percent is not None:
         row["Discount"] = discount_percent
-    
+
     # Handle row notes if configured
     if cfg and hasattr(cfg, 'row_notes'):
         row_notes = cfg.row_notes
@@ -211,7 +211,7 @@ def _build_row(item, discount_percent=None, client=None, cfg=None):
             line_id = item.get("id")
             if line_id is not None:
                 row["CustomerOrderRowPosition"] = str(line_id)
-    
+
     return row
 
 
@@ -222,7 +222,7 @@ def build_rows(
 ) -> List[Dict[str, Any]]:
     # Calculate discount percentage for all rows
     discount_percent = _calculate_discount_percent()
-    
+
     rows: List[Dict[str, Any]] = []
     for idx, line in enumerate(order.get("line_items", []), start=1):
         row = _build_row(line, discount_percent, client, cfg)
@@ -243,14 +243,14 @@ def _resolve_payment_terms(cfg: RuntimeConfig) -> int | None:
     # Embedded business rule: pay_time = "30"
     # This is hardcoded per the custom input specification
     pay_time = "30"
-    
+
     # Look up payment term mapping
     term_mapping = cfg.business_rules.payment_term_mapping
-    
+
     if pay_time in term_mapping:
         mapping = term_mapping[pay_time]
         return mapping.payment_term_id
-    
+
     # Use fallback default
     return cfg.fallback_defaults.payment_term_id
 
@@ -284,11 +284,11 @@ def transform(
     order_number = derive_order_number(order, cfg)
     desired_delivery = _calc_desired_delivery(order.get("date_created"), cfg)
     rows = build_rows(order, cfg, client)
-    
+
     # Calculate business rule values
     payment_term_id = _resolve_payment_terms(cfg)
     category_string = _resolve_category_string()
-    
+
     payload = {
         "CustomerId": customer_id,
         "OrderNumber": order_number,
@@ -302,21 +302,21 @@ def transform(
         payload["WarehouseId"] = warehouse_id
     if cfg.fallback_defaults.project_id is not None:
         payload["ProjectId"] = cfg.fallback_defaults.project_id
-    
+
     # Add business rule fields (none for CreateCustomerOrder payload)
     # Account groups and categories are set via post-creation updates
-    
+
     if desired_delivery:
         for r in rows:
             r.setdefault("DesiredDeliveryDate", desired_delivery)
-    
+
     # Prepare post-creation updates
     post_creation_updates = {}
     if payment_term_id is not None:
         post_creation_updates["PaymentTermId"] = payment_term_id
     if category_string is not None:
         post_creation_updates["CategoryString"] = category_string
-    
+
     logger.debug(
         "transform_end",
         extra={
@@ -337,7 +337,7 @@ def transform(
             "has_post_creation_updates": bool(post_creation_updates),
         },
     )
-    
+
     return {
         "payload": payload,
         "post_creation_updates": post_creation_updates
