@@ -306,17 +306,6 @@ def _augment_config_with_dynamic_customer(
 
             try:
                 customer_id = mc.create_customer(customer_name)
-                import logging
-                logger = logging.getLogger("monitor_woo.api")
-                logger.info(
-                    "customer.created",
-                    extra={
-                        "event": "customer.created",
-                        "company": company,
-                        "email": email,
-                        "customer_id": customer_id
-                    }
-                )
             except MonitorClientError as e:
                 raise ValueError(
                     f"Failed to create customer '{customer_name}': {e}"
