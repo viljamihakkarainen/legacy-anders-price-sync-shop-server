@@ -531,18 +531,18 @@ class MonitorClient:
         Raises:
             MonitorClientError: If creation fails
         """
-        endpoint = f"/{self._language_code}/{self._company_number}/api/v1/Sales/Customers/Create"
+        endpoint = f"/{self._language}/{self._company}/api/v1/Sales/Customers/Create"
         payload = {"Name": customer_name}
 
         logger.info(
             "monitor.customer.create.attempt",
-            extra={"event": "monitor.customer.create.attempt", "name": customer_name}
+            extra={"event": "monitor.customer.create.attempt", "customer_name": customer_name}
         )
 
-        resp_data = self._post_json(endpoint, payload)
+        resp_data = self._post_json(endpoint, payload, self._headers())
 
         # Extract CustomerId from response (typically in EntityId field)
-        customer_id = resp_data.get("EntityId")
+        customer_id = resp_data.json().get("EntityId")
         if not customer_id:
             raise MonitorClientError(
                 f"Customer creation succeeded but no EntityId in response: {resp_data}"
@@ -552,7 +552,7 @@ class MonitorClient:
             "monitor.customer.create.ok",
             extra={
                 "event": "monitor.customer.create.ok",
-                "name": customer_name,
+                "customer_name": customer_name,
                 "customer_id": customer_id
             }
         )
