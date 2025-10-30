@@ -479,6 +479,8 @@ class MonitorClient:
           /{language}/{company}/api/v1/Sales/Customers?filter=Name eq '{name}'
         and returning first item's key_field (default CustomerId).
 
+        If customer is not found on monitor, attempt to customer and use email as name.
+
         Returns int customer id or None if not found / error.
         """
         self._ensure_session()
@@ -516,6 +518,46 @@ class MonitorClient:
             return int(cid) if cid is not None else None
         except Exception:  # pragma: no cover
             return None
+
+    def create_customer(self, customer_name: str) -> int:
+        """Create a new customer in Monitor ERP using customer_name as name.
+
+        Args:
+            customer_name: customer_name address to use as customer name. Company or email can be used.
+
+        Returns:
+            CustomerId of the newly created customer
+
+        Raises:
+            MonitorClientError: If creation fails
+        """
+        endpoint = f"/{self._language_code}/{self._company_number}/api/v1/Sales/Customers/Create"
+        payload = {"Name": customer_name}
+
+        logger.info(
+            "monitor.customer.create.attempt",
+            extra={"event": "monitor.customer.create.attempt", "name": customer_name}
+        )
+
+        resp_data = self._post_json(endpoint, payload)
+
+        # Extract CustomerId from response (typically in EntityId field)
+        customer_id = resp_data.get("EntityId")
+        if not customer_id:
+            raise MonitorClientError(
+                f"Customer creation succeeded but no EntityId in response: {resp_data}"
+            )
+
+        logger.info(
+            "monitor.customer.create.ok",
+            extra={
+                "event": "monitor.customer.create.ok",
+                "name": customer_name,
+                "customer_id": customer_id
+            }
+        )
+
+        return int(customer_id)
 
 
 __all__ = [

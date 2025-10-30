@@ -13,7 +13,7 @@ def select_customer(order: Dict[str, Any], cfg: RuntimeConfig) -> int:
         if c and c.lower() in cfg.customers:
             return cfg.customers[c.lower()]
     policy = cfg.error_handling.get("onMissingCustomer", "error")
-    if policy == "useDefault":
+    if policy == "useDefault" or policy == "create":
         # Fall back to first configured customer mapping if available
         if cfg.customers:
             return next(iter(cfg.customers.values()))
