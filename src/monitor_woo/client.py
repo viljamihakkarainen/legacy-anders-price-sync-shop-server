@@ -79,6 +79,7 @@ class MonitorClient:
             base_url=self._base_url,
             timeout=self._timeout,
             transport=transport,
+            verify=False,
         )
         self._session_id: Optional[str] = None
         # Cache for inventory parts keyed by PartNo (or chosen key field)
@@ -183,14 +184,14 @@ class MonitorClient:
         if endpoint is None:
             endpoint = (
                 f"/{self._language}/{self._company}/api/v1/"
-                "Sales/CustomerOrders/SetPropertiesCustomerOrder"
+                "Sales/CustomerOrders/SetProperties"
             )
-        
+
         payload = {
             "CustomerOrderId": customer_order_id,
             **properties
         }
-        
+
         headers = self._headers()
         resp = self._do_with_retries(endpoint, payload, headers)
         return self._parse_json(resp)
@@ -339,10 +340,10 @@ class MonitorClient:
 
     def get_part_id_by_sku(self, sku: str) -> Optional[int]:
         """Get PartId by looking up SKU (PartNumber) in Monitor ERP.
-        
+
         Args:
             sku: The SKU/PartNumber to look up
-            
+
         Returns:
             PartId if found, None otherwise
         """
