@@ -268,30 +268,70 @@ def _augment_config_with_dynamic_customer(
     )
     if not (ext and ext.get("dynamicCustomerLookup")):
         return cfg
+
     billing = order.get("billing", {}) or {}
     company = billing.get("company")
-    if not company:
+    email = billing.get("email")
+    customer_name = company or email
+    if not customer_name:
         return cfg
+
     key = company.lower()
     if key in cfg.customers:
         return cfg
+
     try:
         mc = _get_monitor_client(ext)
     except MonitorClientError as e:  # pragma: no cover
         raise ValueError(f"Monitor client init failed: {e}") from e
+
     # Attempt lookup via client (future: more sophisticated search)
     finder = getattr(mc, "find_customer_by_name", None)
     customer_id = None
     if callable(finder):  # type: ignore
         try:
-            customer_id = finder(company)
+            customer_id = finder(customer_name)
         except Exception:  # pragma: no cover - defensive
             customer_id = None
+
+    # If not found, check if we should create
+    if not customer_id:
+        policy = cfg.error_handling.get("onMissingCustomer", "error")
+
+        if policy == "create":
+            if not email:
+                raise ValueError(
+                    f"Cannot create customer '{customer_name}': missing billing company or email"
+                )
+
+            try:
+                customer_id = mc.create_customer(customer_name)
+                import logging
+                logger = logging.getLogger("monitor_woo.api")
+                logger.info(
+                    "customer.created",
+                    extra={
+                        "event": "customer.created",
+                        "company": company,
+                        "email": email,
+                        "customer_id": customer_id
+                    }
+                )
+            except MonitorClientError as e:
+                raise ValueError(
+                    f"Failed to create customer '{customer_name}': {e}"
+                ) from e
+        else:
+            # Let downstream policy decide (select_customer)
+            return cfg
+
     if not customer_id:
         # Let downstream policy decide (select_customer) if not added
         return cfg
+
     new_customers = dict(cfg.customers)
     new_customers[key] = int(customer_id)  # ensure int
+
     return RuntimeConfig(
         version=cfg.version,
         customers=new_customers,
