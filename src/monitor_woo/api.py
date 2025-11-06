@@ -27,7 +27,7 @@ from .client import MonitorClient, MonitorClientError
 from .config_loader import RuntimeConfig, load_config
 from .logging_setup import configure_logging, mask_for_logging
 from .transformer import transform
-
+from  dotenv import load_dotenv
 app = FastAPI(
     title="Monitor Woo Integration API",
     version="0.1.0",
@@ -572,8 +572,10 @@ def show_config():  # type: ignore
 
 def main():  # pragma: no cover
     import uvicorn
+    load_dotenv()
     host = os.getenv("WOOC_MONITOR_HOST", "0.0.0.0")
     port = int(os.getenv("WOOC_MONITOR_PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)
     uvicorn.run("monitor_woo.api:app", host=host, port=port, reload=False)
 
 
