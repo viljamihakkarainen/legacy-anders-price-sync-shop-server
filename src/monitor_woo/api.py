@@ -607,16 +607,17 @@ def update_balances(
     update_woocommerce: bool = False,
     dump_to_disk: bool = False,
 ):
-    """Fetch all part balances from Monitor ERP and write to disk.
+    """Fetch WooCommerce products and update stock status and prices from Monitor ERP.
 
-    Queries Monitor for all warehouses and parts, then fetches balance
-    info for each part/warehouse combination. Results are written to
-    'balances.json' in the project root.
+    Workflow:
+    1. Fetch all products from WooCommerce
+    2. For each product, look up matching part in Monitor by SKU
+    3. Get balance info from Monitor for each warehouse
+    4. Update WooCommerce product with stock status and regular price
 
     Optional admin token protection via X-Admin-Token header if
     MONITOR_WOO_ADMIN_TOKEN is set.
     """
-
     import logging
     logger = logging.getLogger("monitor_woo.api")
 
@@ -642,105 +643,157 @@ def update_balances(
         )
 
     try:
-        client = _get_monitor_client(ext)
+        monitor_client = _get_monitor_client(ext)
     except MonitorClientError as e:
         raise HTTPException(
             status_code=502, detail=f"Monitor client init failed: {e}"
         )
 
     wc_client = None
-    if update_woocommerce:
-        try:
-            wc_client = _get_woocommerce_client()
-            logger.info(
+    try:
+        wc_client = _get_woocommerce_client()
+        logger.info(
                 "woocommerce.client.initialized",
                 extra={"event": "woocommerce.client.initialized"}
-            )
-        except Exception as e:
-            logger.warning(
+        )
+    except Exception as e:
+        logger.warning(
                 f"Failed to initialize WooCommerce client: {e}. "
-                "Stock status updates will be skipped."
-            )
+                "Updates will be skipped.",
+                extra={"event": "woocommerce.client.init_failed", "error": str(e)}
+        )
 
     logger.info("balance_update.start", extra={"event": "balance_update.start"})
 
     try:
-        # Fetch all warehouses
-        warehouses = client.list_warehouses()
+        # Fetch all warehouses once
+        warehouses = monitor_client.list_warehouses()
         logger.info(
-            f"balance_update.warehouses_fetched",
+            "balance_update.warehouses_fetched",
             extra={
                 "event": "balance_update.warehouses_fetched",
                 "count": len(warehouses),
             },
         )
-        # Fetch all parts
-        parts = []
+        # Fetch WooCommerce products
+        wc_products = []
+        if wc_client:
+            print("clientti on")
+            try:
+                page = 1
+                per_page = 100
+                while True:
+                    products_page = wc_client.get(
+                        "products",
+                        params={"per_page": per_page, "page": page}
+                    ).json()
+                    if not products_page:
+                        break
+                    wc_products.extend(products_page)
+                    if len(products_page) < per_page:
+                        break
+                    page += 1
+
+                logger.info(
+                    "woocommerce.products_fetched",
+                    extra={
+                        "event": "woocommerce.products_fetched",
+                        "count": len(wc_products)
+                    }
+                )
+            except Exception as e:
+                logger.error(
+                    "woocommerce.fetch_failed",
+                    extra={"event": "woocommerce.fetch_failed", "error": str(e)},
+                    exc_info=True
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Failed to fetch WooCommerce products: {e}"
+                )
+
+        # Filter products by SKU if specified
         if skus:
-            sku_list = skus.split(",")
-            for sku in sku_list:
-                skupart = client.get_inventory_part_by_sku(sku)
-                if skupart:
-                    parts.append(skupart)
-        else:
-            parts = client.list_inventory_parts()
-        logger.info(
-            f"balance_update.parts_fetched",
-            extra={
-                "event": "balance_update.parts_fetched",
-                "count": len(parts),
-            },
-        )
+            sku_list = set(s.strip() for s in skus.split(","))
+            wc_products = [p for p in wc_products if p.get("sku") in sku_list]
 
-        # Build balance structure
+        # Build balance structure and update products
         balances: Dict[str, Dict[str, Any]] = {}
-        part_total_balances: Dict[str, float] = {}
+        wc_updates = {"success": 0, "failed": 0, "skipped": 0, "price_updates": 0}
 
-        for warehouse in warehouses:
-            warehouse_id = warehouse.get("Id")
-            if not warehouse_id:
+        for wc_product in wc_products:
+            sku = wc_product.get("sku")
+            if not sku:
+                logger.debug(
+                    "woocommerce.product.no_sku",
+                    extra={
+                        "event": "woocommerce.product.no_sku",
+                        "product_id": wc_product.get("id")
+                    }
+                )
+                wc_updates["skipped"] += 1
                 continue
 
-            warehouse_key = str(warehouse_id)
-            balances[warehouse_key] = {}
+            # Find matching Monitor part by SKU
+            try:
+                monitor_part = monitor_client.get_inventory_part_by_sku(sku)
+            except MonitorClientError as e:
+                logger.warning(
+                    "monitor.part.not_found",
+                    extra={
+                        "event": "monitor.part.not_found",
+                        "sku": sku,
+                        "error": str(e)
+                    }
+                )
+                wc_updates["skipped"] += 1
+                continue
 
-            for part in parts:
-                part_id = part.get("Id")
-                part_number = part.get("PartNumber")
-                if not part_id:
+            part_id = monitor_part.get("Id")
+            part_number = monitor_part.get("PartNumber")
+            standard_price = monitor_part.get("StandardPrice", 0.0)
+            print(part_id, part_number, standard_price)
+            if not part_id:
+                wc_updates["skipped"] += 1
+                continue
+
+            # Calculate total balance across all warehouses
+            total_balance = 0.0
+            for warehouse in warehouses:
+                warehouse_id = warehouse.get("Id")
+                if not warehouse_id:
                     continue
 
+                warehouse_key = str(warehouse_id)
+                if warehouse_key not in balances:
+                    balances[warehouse_key] = {}
+
                 try:
-                    balance_info = client.get_part_balance_info(
+                    balance_info = monitor_client.get_part_balance_info(
                         part_id, warehouse_id
                     )
                     balance = balance_info.get("CurrentBalance", 0.0)
-                    balances[warehouse_key][str(part_number)] =  {
+                    total_balance += balance
+
+                    balances[warehouse_key][str(part_number)] = {
                         "MonitorId": part_id,
                         "Balance": balance,
+                        "StandardPrice": standard_price
                     }
 
-                    # Track total balance across all warehouses
-                    if part_number:
-                        part_total_balances[part_number] = (
-                            part_total_balances.get(part_number, 0.0) + balance
-                        )
-
                     logger.debug(
-                        f"balance_update.part_fetched",
+                        "balance_update.part_fetched",
                         extra={
                             "event": "balance_update.part_fetched",
                             "part_id": part_id,
                             "part_number": part_number,
-                            "description": part.get("Description", "ei-nimeä-tuote"),
                             "warehouse_id": warehouse_id,
                             "balance": balance
                         }
                     )
-
                 except MonitorClientError as e:
                     logger.warning(
-                        f"balance_update.fetch_failed",
+                        "balance_update.fetch_failed",
                         extra={
                             "event": "balance_update.fetch_failed",
                             "part_id": part_id,
@@ -748,61 +801,29 @@ def update_balances(
                             "error": str(e),
                         },
                     )
-                    continue
 
-        if dump_to_disk:
-            output_path = Path(__file__).parent.parent.parent / "balances.json"
-            with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(balances, f, indent=2, ensure_ascii=False)
-
-            logger.info(
-                "balance_update.complete",
-                extra={
-                    "event": "balance_update.complete",
-                    "output_path": str(output_path),
-                    "warehouse_count": len(balances),
-                    "total_balances": sum(len(v) for v in balances.values()),
-                },
-            )
-
-        # Update WooCommerce product stock status
-        wc_updates = {"success": 0, "failed": 0, "skipped": 0}
-        if wc_client and part_total_balances:
-            logger.info(
-                "woocommerce.update.start",
-                extra={
-                    "event": "woocommerce.update.start",
-                    "part_count": len(part_total_balances)
-                }
-            )
-
-            for sku, total_balance in part_total_balances.items():
+            # Update WooCommerce product
+            if wc_client and update_woocommerce:
                 try:
-                    # Search for product by SKU
-                    products = wc_client.get("products", params={"sku": sku}).json()
-
-                    if not products:
-                        logger.debug(
-                            f"woocommerce.product.not_found",
-                            extra={
-                                "event": "woocommerce.product.not_found",
-                                "sku": sku
-                            }
-                        )
-                        wc_updates["skipped"] += 1
-                        continue
-
-                    product = products[0]
-                    product_id = product.get("id")
-                    current_status = product.get("stock_status")
+                    product_id = wc_product.get("id")
+                    current_status = wc_product.get("stock_status")
+                    current_price = wc_product.get("regular_price")
                     new_status = "instock" if total_balance > 0 else "outofstock"
-                    # Only update if status changed
+
+                    # Prepare update data
+                    update_data = {}
                     if current_status != new_status:
-                        wc_client.put(
-                            f"products/{product_id}",
-                            {"stock_status": new_status}
-                        )
-                        logger.debug(
+                        update_data["stock_status"] = new_status
+
+                    # Only update price if StandardPrice > 0
+                    if standard_price > 0 and str(standard_price) != current_price:
+                        update_data["regular_price"] = str(standard_price)
+
+                    # Only make API call if there's something to update
+                    if update_data:
+                        wc_client.put(f"products/{product_id}", update_data)
+
+                        logger.info(
                             "woocommerce.product.updated",
                             extra={
                                 "event": "woocommerce.product.updated",
@@ -810,12 +831,17 @@ def update_balances(
                                 "product_id": product_id,
                                 "old_status": current_status,
                                 "new_status": new_status,
-                                "total_balance": total_balance
+                                "total_balance": total_balance,
+                                "price_updated": "regular_price" in update_data,
+                                "new_price": standard_price if "regular_price" in update_data else None
                             }
                         )
                         wc_updates["success"] += 1
+                        if "regular_price" in update_data:
+                            wc_updates["price_updates"] += 1
                     else:
                         wc_updates["skipped"] += 1
+
                 except Exception as e:
                     logger.error(
                         "woocommerce.product.update_failed",
@@ -828,21 +854,36 @@ def update_balances(
                     )
                     wc_updates["failed"] += 1
 
+        # Optionally dump to disk
+        if dump_to_disk:
+            output_path = Path(__file__).parent.parent.parent / "balances.json"
+            with open(output_path, "w", encoding="utf-8") as f:
+                json.dump(balances, f, indent=2, ensure_ascii=False)
+
             logger.info(
-                "woocommerce.update.complete",
+                "balance_update.disk_write_complete",
                 extra={
-                    "event": "woocommerce.update.complete",
-                    **wc_updates
-                }
+                    "event": "balance_update.disk_write_complete",
+                    "output_path": str(output_path),
+                    "warehouse_count": len(balances),
+                    "total_balances": sum(len(v) for v in balances.values()),
+                },
             )
+
+        logger.info(
+            "balance_update.complete",
+            extra={
+                "event": "balance_update.complete",
+                "products_processed": len(wc_products),
+                **wc_updates
+            }
+        )
 
         return {
             "balances_updated": True,
+            "products_processed": len(wc_products),
             "woocommerce_updates": wc_updates if wc_client else None
         }
-
-
-        return balances
 
     except Exception as e:
         logger.error(
