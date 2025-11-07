@@ -82,7 +82,7 @@ class MonitorClient:
             verify=False,
         )
         self._session_id: Optional[str] = None
-        # Cache for inventory parts keyed by PartNo (or chosen key field)
+        # Cache for inventory parts keyed by PartNumber (or chosen key field)
         self._part_cache: dict[str, Dict[str, Any]] = {}
 
     def close(self) -> None:
@@ -311,7 +311,7 @@ class MonitorClient:
 
         Parameters:
           filter_expr: Optional server-side filter string (e.g.
-            "startswith(PartNo,'SKU')").
+            "startswith(PartNumber,'SKU')").
           select: Comma-separated property projection.
           top / skip: Basic paging controls.
           extra_params: Additional raw query parameters.
@@ -419,13 +419,39 @@ class MonitorClient:
         except ValueError as exc:  # pragma: no cover
             raise MonitorClientError("Invalid JSON for single part") from exc
 
+    def get_inventory_part_by_sku(self, sku: str) -> Dict[str, Any]:
+        self._ensure_session()
+        endpoint = (
+            f"/{self._language}/{self._company}/api/v1/Inventory/Parts/?$filter="
+            f"PartNumber eq '{sku}'"
+        )
+        headers = self._headers()
+        resp = self._client.get(endpoint, headers=headers)
+        err = self._handle_response(resp)
+        if err is not None:
+            raise err
+        try:
+            data = resp.json()
+        except ValueError as exc:  # pragma: no cover
+            raise MonitorClientError("Invalid JSON for part lookup") from exc
+        parts = self._parse_parts_payload(data)
+        if not parts:
+            raise MonitorClientError(
+                f"No part found with SKU '{sku}'"
+            )
+        if len(parts) > 1:
+            raise MonitorClientError(
+                f"Multiple parts found with SKU '{sku}'"
+            )
+        return parts[0]
+
     def refresh_part_cache(
-        self, *, filter_expr: Optional[str] = None, key_field: str = "PartNo"
+        self, *, filter_expr: Optional[str] = None, key_field: str = "PartNumber"
     ) -> int:
         """Refresh the internal part cache using list_inventory_parts.
 
         key_field: Which field of each part object to use as key (defaults
-        to 'PartNo'). Returns the number of cached entries.
+        to 'PartNumber'). Returns the number of cached entries.
         """
         parts = self.list_inventory_parts(filter_expr=filter_expr)
         self._part_cache = {}
@@ -439,7 +465,7 @@ class MonitorClient:
         self,
         sku: str,
         *,
-        key_field: str = "PartNo",
+        key_field: str = "PartNumber",
         refresh: bool = False,
         attempt_single_fetch: bool = True,
     ) -> Optional[str]:
@@ -450,23 +476,23 @@ class MonitorClient:
           2. If not found and refresh=True, refresh cache & look again.
           3. If still not found and attempt_single_fetch, try fetching a
              single part assuming sku == part number.
-        Returns the part number (key_field value) if found, else None.
+        Returns the monitor part number (Id) if found, else None.
         """
-        if sku in self._part_cache:
-            return sku
         if refresh:
             self.refresh_part_cache(key_field=key_field)
-            if sku in self._part_cache:
-                return sku
+
+        if sku in self._part_cache:
+            monitor_part = self._part_cache[sku]
+            return monitor_part.get("Id", None)
         if attempt_single_fetch:
             try:
-                part = self.get_inventory_part(sku)
+                part = self.get_inventory_part_by_sku(sku)
             except MonitorClientError:
                 return None
             k = part.get(key_field)
             if isinstance(k, str):
                 self._part_cache[k] = part
-                return k
+                return part.get("Id", None)
         return None
 
     # ---------------- Customer lookup (dynamic mapping) -------------
@@ -558,6 +584,55 @@ class MonitorClient:
         )
 
         return int(customer_id)
+
+    def list_warehouses(
+        self,
+        *,
+        filter_expr: Optional[str] = None,
+        select: Optional[str] = None,
+        top: Optional[int] = None,
+        skip: Optional[int] = None,
+        extra_params: Optional[Dict[str, Any]] = None,
+    ) -> list[Dict[str, Any]]:
+        """Fetch a list of warehouses.
+
+        Issues a GET to: /{language}/{company}/api/v1/Common/Warehouses
+        """
+        self._ensure_session()
+        endpoint = (
+            f"/{self._language}/{self._company}/api/v1/Common/Warehouses"
+        )
+        params: Dict[str, Any] = {}
+        if filter_expr:
+            params["$filter"] = filter_expr
+        if select:
+            params["$select"] = select
+        if top is not None:
+            params["$top"] = top
+        if skip is not None:
+            params["$skip"] = skip
+        if extra_params:
+            params.update(extra_params)
+        headers = self._headers()
+        return self._retry_get_json_list(endpoint, headers, params)
+
+    def get_part_balance_info(
+        self, part_id: int, warehouse_id: int
+    ) -> Dict[str, Any]:
+        """Get balance information for a specific part and warehouse.
+
+        POST to: /{language}/{company}/api/v1/Inventory/Parts/GetPartBalanceInfo
+        """
+        self._ensure_session()
+        endpoint = (
+            f"/{self._language}/{self._company}/api/v1/"
+            "Inventory/Parts/GetPartBalanceInfo"
+        )
+        payload = {"PartId": part_id, "WarehouseId": warehouse_id}
+        headers = self._headers()
+        resp = self._do_with_retries(endpoint, payload, headers)
+        return self._parse_json(resp)
+
 
 
 __all__ = [
