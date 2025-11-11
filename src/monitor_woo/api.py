@@ -606,6 +606,7 @@ def update_balances(
     skus: Optional[str] = None,
     update_woocommerce: bool = False,
     dump_to_disk: bool = False,
+    price_list_number: int = 1,
 ):
     """Fetch WooCommerce products and update stock status and prices from Monitor ERP.
 
@@ -678,7 +679,6 @@ def update_balances(
         # Fetch WooCommerce products
         wc_products = []
         if wc_client:
-            print("clientti on")
             try:
                 page = 1
                 per_page = 100
@@ -751,11 +751,13 @@ def update_balances(
 
             part_id = monitor_part.get("Id")
             part_number = monitor_part.get("PartNumber")
-            standard_price = monitor_part.get("StandardPrice", 0.0)
-            print(part_id, part_number, standard_price)
+
             if not part_id:
                 wc_updates["skipped"] += 1
                 continue
+            # find price from monitor
+            list_id = monitor_client.get_price_list(price_list_number)
+            sales_price = monitor_client.get_sales_price(part_id, price_list_id=list_id)
 
             # Calculate total balance across all warehouses
             total_balance = 0.0
@@ -778,7 +780,7 @@ def update_balances(
                     balances[warehouse_key][str(part_number)] = {
                         "MonitorId": part_id,
                         "Balance": balance,
-                        "StandardPrice": standard_price
+                        "SalesPrice": sales_price
                     }
 
                     logger.debug(
@@ -816,8 +818,8 @@ def update_balances(
                         update_data["stock_status"] = new_status
 
                     # Only update price if StandardPrice > 0
-                    if standard_price > 0 and str(standard_price) != current_price:
-                        update_data["regular_price"] = str(standard_price)
+                    if sales_price is not None and sales_price > 0 and str(sales_price) != current_price:
+                        update_data["regular_price"] = str(sales_price)
 
                     # Only make API call if there's something to update
                     if update_data:
@@ -833,7 +835,7 @@ def update_balances(
                                 "new_status": new_status,
                                 "total_balance": total_balance,
                                 "price_updated": "regular_price" in update_data,
-                                "new_price": standard_price if "regular_price" in update_data else None
+                                "new_price": sales_price if "regular_price" in update_data else None
                             }
                         )
                         wc_updates["success"] += 1
@@ -858,7 +860,7 @@ def update_balances(
         if dump_to_disk:
             output_path = Path(__file__).parent.parent.parent / "balances.json"
             with open(output_path, "w", encoding="utf-8") as f:
-                json.dump(balances, f, indent=2, ensure_ascii=False)
+                json.dump(balances, f, indent=2)
 
             logger.info(
                 "balance_update.disk_write_complete",

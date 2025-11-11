@@ -18,6 +18,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+
 logger = logging.getLogger(__name__)
 
 try:  # pragma: no cover - import guard
@@ -562,7 +563,8 @@ class MonitorClient:
 
         logger.info(
             "monitor.customer.create.attempt",
-            extra={"event": "monitor.customer.create.attempt", "customer_name": customer_name}
+            extra={"event": "monitor.customer.create.attempt",
+                   "customer_name": customer_name}
         )
 
         resp_data = self._post_json(endpoint, payload, self._headers())
@@ -633,6 +635,84 @@ class MonitorClient:
         resp = self._do_with_retries(endpoint, payload, headers)
         return self._parse_json(resp)
 
+    def get_price_list(self, list_number=1)->int:
+        """Get price list ID by list number.
+
+        GET to: /{language}/{company}/api/v1/Sales/PriceLists
+
+        Args:
+            list_number: The Monitor price list number
+
+        Returns:
+            Price list ID as int if found, None otherwise
+        """
+        self._ensure_session()
+        endpoint = (
+            f"/{self._language}/{self._company}/api/v1/Common/PriceLists/?$filter=Number eq {list_number}"
+        )
+        headers = self._headers()
+        try:
+            resp = self._get(endpoint, headers)
+            err = self._handle_response(resp)
+            if err is not None:
+                logger.warning(
+                    f"Failed to get price list for ListNumber {list_number}: {err}"
+                )
+                return None
+
+            data = resp.json()
+            items = self._parse_parts_payload(data)
+            if items and len(items) > 0:
+                return items[0].get("Id")
+            return None
+        except Exception as e:
+            logger.warning(
+                f"Failed to get price list for ListNumber {list_number}: {e}"
+            )
+            return None
+
+
+
+    def get_sales_price(
+        self,
+        part_id: int,
+        price_list_id,
+    ) -> Optional[float]:
+        """Get sales price for a part from a specific price list.
+
+        GET to: /{language}/{company}/api/v1/Sales/SalesPrices
+
+        Args:
+            part_id: The Monitor part ID
+            price_list_id: The price list number (defaults to 1)
+
+        Returns:
+            Price as float if found, None otherwise
+        """
+        self._ensure_session()
+        endpoint = (
+            f"/{self._language}/{self._company}/api/v1/Sales/SalesPrices/?$filter=PartId eq {part_id} and PriceListId eq {price_list_id}"
+        )
+        headers = self._headers()
+        try:
+            resp = self._get(endpoint, headers)
+            err = self._handle_response(resp)
+            if err is not None:
+                logger.warning(
+                    f"Failed to get price for PartId {part_id}: {err}"
+                )
+                return None
+
+            data = resp.json()
+            items = self._parse_parts_payload(data)
+            if items and len(items) > 0:
+                return items[0].get("Price")
+            return None
+        except Exception as e:
+            logger.warning(
+                f"Failed to get price for PartId {part_id}: {e}"
+            )
+            return None
 
 
 __all__ = [
