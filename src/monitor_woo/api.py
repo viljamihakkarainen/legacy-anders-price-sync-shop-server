@@ -814,8 +814,8 @@ def update_balances(
 
                     # Prepare update data
                     update_data = {}
-                    if current_status != new_status:
-                        update_data["stock_status"] = new_status
+                    #if current_status != new_status:
+                    #    update_data["stock_status"] = new_status
 
                     # Only update price if StandardPrice > 0
                     if sales_price is not None and sales_price > 0 and str(sales_price) != current_price:
